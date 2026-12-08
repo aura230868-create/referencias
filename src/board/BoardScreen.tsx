@@ -77,6 +77,10 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
   const urls = useRef(new Map<string, string>())
   const pending = useRef(new Set<HTMLImageElement>())
   const fileInput = useRef<HTMLInputElement>(null)
+  /** Ponto do quadro onde as imagens da galeria devem entrar (vindo do toque longo). */
+  const fileAnchor = useRef<{ x: number; y: number } | undefined>(undefined)
+  /** Menu do toque longo: posição na tela + ponto correspondente no quadro. */
+  const [pressMenu, setPressMenu] = useState<{ x: number; y: number; world: { x: number; y: number } } | null>(null)
   const needsFit = useRef(initialItems.length > 0 && board.view.x === 0 && board.view.y === 0 && board.view.scale === 1)
 
   const [queue] = useState(() => new SaveQueue(board.id, () => apiRef.current?.captureThumbnail() ?? Promise.resolve(null)))
@@ -140,7 +144,7 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
   }, [queue])
 
   const importBlobs = useCallback(
-    async (blobs: Blob[]) => {
+    async (blobs: Blob[], anchor?: { x: number; y: number }) => {
       const api = apiRef.current
       if (!blobs.length || !api) return
       setBusy(blobs.length === 1 ? 'Importando imagem…' : `Importando ${blobs.length} imagens…`)
@@ -154,7 +158,7 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
           showToast('Nenhuma imagem válida encontrada.')
           return
         }
-        const placed = layoutNew(prepared, api.getView(), api.getViewportSize())
+        const placed = layoutNew(prepared, api.getView(), api.getViewportSize(), anchor)
         const created = await addImages(board.id, placed)
         setItems((prev) => [...prev, ...created])
         queue.contentChanged()
@@ -168,9 +172,9 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
     [board.id, queue, showToast],
   )
 
-  const pasteFromButton = async () => {
+  const pasteFromButton = async (anchor?: { x: number; y: number }) => {
     try {
-      await importBlobs(await readClipboardImages())
+      await importBlobs(await readClipboardImages(), anchor)
     } catch (err) {
       const reason = err instanceof ClipboardError ? err.reason : 'empty'
       showToast(
@@ -287,6 +291,10 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
     }
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.tagName === 'INPUT') return
+      if (pressMenu) {
+        if (e.key === 'Escape') setPressMenu(null)
+        return
+      }
       if (croppingId) {
         if (e.key === 'Enter') applyCrop()
         else if (e.key === 'Escape') setCroppingId(null)
@@ -304,7 +312,12 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
       window.removeEventListener('paste', onPaste)
       window.removeEventListener('keydown', onKey)
     }
-  }, [importBlobs, removeSelected, croppingId, applyCrop, focusMode, pickerMode])
+  }, [importBlobs, removeSelected, croppingId, applyCrop, focusMode, pickerMode, pressMenu])
+
+  const openGallery = (anchor?: { x: number; y: number }) => {
+    fileAnchor.current = anchor
+    fileInput.current?.click()
+  }
 
   const showUi = !focusMode
 
@@ -335,13 +348,55 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
         onUnmountCapture={(thumb) => {
           if (queue.hasPendingThumbnail) void queue.saveThumbnail(thumb)
         }}
+        onLongPress={(screen, world) => setPressMenu({ ...screen, world })}
       />
+
+      {/* Menu do toque longo no espaço vazio: colar / adicionar exatamente ali. */}
+      {pressMenu && (
+        <div
+          className="absolute inset-0 z-20"
+          onPointerDown={(e) => e.target === e.currentTarget && setPressMenu(null)}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <div
+            role="menu"
+            className="absolute flex w-56 flex-col rounded-2xl border border-line bg-panel/95 p-1 shadow-2xl"
+            style={pressMenuPosition(pressMenu)}
+          >
+            <button
+              role="menuitem"
+              onClick={() => {
+                const anchor = pressMenu.world
+                setPressMenu(null)
+                void pasteFromButton(anchor)
+              }}
+              className="flex h-11 items-center gap-3 rounded-xl px-3 text-left text-sm text-neutral-100 active:bg-panel-2"
+            >
+              <ClipboardPaste className="size-5 text-neutral-400" aria-hidden />
+              Colar aqui
+            </button>
+            <button
+              role="menuitem"
+              onClick={() => {
+                const anchor = pressMenu.world
+                setPressMenu(null)
+                openGallery(anchor)
+              }}
+              className="flex h-11 items-center gap-3 rounded-xl px-3 text-left text-sm text-neutral-100 active:bg-panel-2"
+            >
+              <ImagePlus className="size-5 text-neutral-400" aria-hidden />
+              Adicionar imagens aqui
+            </button>
+          </div>
+        </div>
+      )}
 
       {items.length === 0 && !busy && showUi && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-8 text-center text-sm text-neutral-500">
-          Toque em <ImagePlus className="mx-1 inline size-4" aria-label="Adicionar imagens" /> para trazer imagens da galeria,
-          <br />
-          ou cole uma imagem copiada.
+          <p className="max-w-xs leading-relaxed">
+            Toque em <ImagePlus className="mx-1 inline size-4 align-text-bottom" aria-label="Adicionar imagens" /> para trazer imagens da
+            galeria, ou segure num espaço vazio para colar uma imagem copiada.
+          </p>
         </div>
       )}
 
@@ -464,10 +519,10 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
                   </Bar>
                 )}
                 <Bar>
-                  <ToolButton label="Adicionar imagens da galeria" onClick={() => fileInput.current?.click()}>
+                  <ToolButton label="Adicionar imagens da galeria" onClick={() => openGallery()}>
                     <ImagePlus className="size-5" />
                   </ToolButton>
-                  <ToolButton label="Colar imagem" onClick={pasteFromButton}>
+                  <ToolButton label="Colar imagem" onClick={() => void pasteFromButton()}>
                     <ClipboardPaste className="size-5" />
                   </ToolButton>
                   <ToolButton
@@ -505,11 +560,24 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
         onChange={(e) => {
           const files = [...(e.target.files ?? [])]
           e.target.value = ''
-          void importBlobs(files)
+          const anchor = fileAnchor.current
+          fileAnchor.current = undefined
+          void importBlobs(files, anchor)
         }}
       />
     </main>
   )
+}
+
+/** Abre o menu junto ao dedo, sem sair da tela (abre para cima perto da base). */
+function pressMenuPosition(p: { x: number; y: number }): React.CSSProperties {
+  const W = 224 // w-56
+  const H = 104 // 2 itens de 44px + bordas
+  const GAP = 12
+  const left = Math.min(Math.max(8, p.x - W / 2), window.innerWidth - W - 8)
+  const below = p.y + GAP + H <= window.innerHeight - 8
+  const top = below ? p.y + GAP : Math.max(8, p.y - GAP - H)
+  return { left, top }
 }
 
 function Bar({ children }: { children: React.ReactNode }) {

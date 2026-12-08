@@ -47,11 +47,17 @@ type NewImage = Omit<BoardImage, 'id' | 'boardId' | 'z' | 'createdAt'>
  * Distribui imagens novas em linhas, centralizadas no que está visível na tela.
  * x/y são o centro da imagem (as imagens giram e espelham em torno do centro).
  */
-export function layoutNew(prepared: PreparedImage[], view: BoardView, viewport: { width: number; height: number }): NewImage[] {
+export function layoutNew(
+  prepared: PreparedImage[],
+  view: BoardView,
+  viewport: { width: number; height: number },
+  /** Ponto do quadro onde centralizar (ex.: onde o dedo segurou). Padrão: centro da tela. */
+  anchor?: { x: number; y: number },
+): NewImage[] {
   const worldW = viewport.width / view.scale
   const worldH = viewport.height / view.scale
-  const cx = (viewport.width / 2 - view.x) / view.scale
-  const cy = (viewport.height / 2 - view.y) / view.scale
+  const cx = anchor?.x ?? (viewport.width / 2 - view.x) / view.scale
+  const cy = anchor?.y ?? (viewport.height / 2 - view.y) / view.scale
   const targetH = worldH * (prepared.length === 1 ? 0.6 : 0.3)
   const maxRowW = worldW * 0.9
   const gap = worldH * 0.02

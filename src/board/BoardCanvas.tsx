@@ -8,6 +8,11 @@ import CropEditor, { cropOf, type CropEditorApi } from './CropEditor'
 // Permite pinça enquanto algo está sendo arrastado, e pan com o botão do meio.
 Konva.hitOnDragEnabled = true
 Konva.dragButtons = [0, 1]
+// Um leve tremor do dedo não deve virar arraste (importante para o toque longo).
+Konva.dragDistance = 6
+
+const LONG_PRESS_MS = 500
+const LONG_PRESS_SLOP = 10
 
 const MIN_SCALE = 0.02
 const MAX_SCALE = 40
@@ -36,6 +41,8 @@ interface Props {
   pickerMode: boolean
   /** final = dedo/caneta levantado (hora de copiar). */
   onPick: (hex: string, final: boolean) => void
+  /** Toque longo (ou clique direito) num espaço vazio: posição na tela e no quadro. */
+  onLongPress: (screen: { x: number; y: number }, world: { x: number; y: number }) => void
   apiRef: React.RefObject<CanvasApi | null>
   onSelect: (id: string | null) => void
   onItemChange: (id: string, changes: Partial<BoardImage>) => void
@@ -196,6 +203,7 @@ export default function BoardCanvas(props: Props) {
   const onTouchMove = (e: KonvaEventObject<TouchEvent>) => {
     const t = e.evt.touches
     if (t.length !== 2) return
+    cancelPress()
     e.evt.preventDefault()
     const s = stageRef.current!
     // Dois dedos: cancela qualquer arraste em andamento e vira pinça/pan.
@@ -257,6 +265,47 @@ export default function BoardCanvas(props: Props) {
     return '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase()
   }
 
+  // ---------- Toque longo no espaço vazio ----------
+
+  const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null)
+
+  const cancelPress = () => {
+    if (press.current) clearTimeout(press.current.timer)
+    press.current = null
+  }
+
+  const firePress = (pos: { x: number; y: number }) => {
+    const s = stageRef.current
+    if (!s) return
+    if (s.isDragging()) s.stopDrag()
+    const world = s.getAbsoluteTransform().copy().invert().point(pos)
+    navigator.vibrate?.(15)
+    cb.current.onLongPress(pos, world)
+  }
+
+  const startPress = (e: KonvaEventObject<PointerEvent>) => {
+    cancelPress()
+    if (!isStage(e) || !e.evt.isPrimary || e.evt.button > 0) return
+    if (cb.current.pickerMode || cb.current.croppingId) return
+    const pos = stageRef.current?.getPointerPosition()
+    if (!pos) return
+    press.current = {
+      x: pos.x,
+      y: pos.y,
+      timer: setTimeout(() => {
+        const p = press.current
+        press.current = null
+        if (p) firePress({ x: p.x, y: p.y })
+      }, LONG_PRESS_MS),
+    }
+  }
+
+  const movePress = () => {
+    const p = press.current
+    const pos = stageRef.current?.getPointerPosition()
+    if (p && pos && Math.hypot(pos.x - p.x, pos.y - p.y) > LONG_PRESS_SLOP) cancelPress()
+  }
+
   const pick = (final: boolean) => {
     const pos = stageRef.current?.getPointerPosition()
     const hex = pos ? sampleAt(pos) : null
@@ -288,9 +337,29 @@ export default function BoardCanvas(props: Props) {
         onWheel={onWheel}
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
-        onPointerDown={(e) => pickerMode && e.evt.isPrimary && startPick()}
-        onPointerMove={() => picking.current && pick(false)}
-        onPointerUp={() => picking.current && pick(true)}
+        onPointerDown={(e) => {
+          if (pickerMode && e.evt.isPrimary) startPick()
+          // Segundo dedo = pinça, não toque longo.
+          if (!e.evt.isPrimary) cancelPress()
+          else startPress(e)
+        }}
+        onPointerMove={() => {
+          if (picking.current) pick(false)
+          movePress()
+        }}
+        onPointerUp={() => {
+          if (picking.current) pick(true)
+          cancelPress()
+        }}
+        onPointerCancel={cancelPress}
+        onContextMenu={(e) => {
+          // Clique direito (computador) no espaço vazio abre o mesmo menu.
+          e.evt.preventDefault()
+          if (press.current || !isStage(e) || cb.current.pickerMode || cb.current.croppingId) return
+          if ((e.evt as PointerEvent).pointerType === 'touch') return
+          const pos = stageRef.current?.getPointerPosition()
+          if (pos) firePress(pos)
+        }}
         onDragEnd={(e) => isStage(e) && emitView()}
         onClick={(e) => isStage(e) && !cb.current.croppingId && !cb.current.pickerMode && cb.current.onSelect(null)}
         onTap={(e) => isStage(e) && !cb.current.croppingId && !cb.current.pickerMode && cb.current.onSelect(null)}
