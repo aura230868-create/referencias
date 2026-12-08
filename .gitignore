@@ -1,0 +1,11 @@
+node_modules
+dist
+dev-dist
+*.local
+
+# Configurações locais da máquina (contêm caminhos do computador)
+.claude/
+.vscode/
+.env
+.env.*
+*.log
