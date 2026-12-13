@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react'
 import type Konva from 'konva'
 import { Group, Image as KonvaImage, Rect, Shape, Transformer } from 'react-konva'
-import type { BoardImage, CropRect, Media } from '../db/db'
-import { placeVideo } from './videoOverlay'
+import { usesOverlay, type BoardImage, type CropRect, type Media } from '../db/db'
+import { placeOverlay } from './videoOverlay'
 
 /** Menor lado permitido para o corte, em pixels da imagem. */
 const MIN_SIDE = 8
@@ -35,6 +35,7 @@ export default function CropEditor({ item, image, apiRef }: Props) {
   const start = cropOf(item)
   const W = item.width
   const H = item.height
+  const overlay = usesOverlay(item)
 
   useEffect(() => {
     trRef.current?.nodes(rectRef.current ? [rectRef.current] : [])
@@ -99,12 +100,12 @@ export default function CropEditor({ item, image, apiRef }: Props) {
         scaleY={item.scale}
         rotation={item.rotation}
       >
-        {image instanceof HTMLVideoElement ? (
-          // Vídeo: o <video> real aparece inteiro sob o canvas; aqui só escurece o que fica de fora.
+        {overlay ? (
+          // Vídeo/GIF: o elemento real aparece inteiro sob o canvas; aqui só escurece o que fica de fora.
           <Shape
             listening={false}
             sceneFunc={(ctx, shape) => {
-              placeVideo(image, shape.getAbsoluteTransform().getMatrix(), item, null, {
+              placeOverlay(image,shape.getAbsoluteTransform().getMatrix(), item, null, {
                 z: 100000,
                 grayscale: !!item.grayscale,
               })
@@ -129,7 +130,7 @@ export default function CropEditor({ item, image, apiRef }: Props) {
           height={start.height}
           crop={start}
           listening={false}
-          visible={!(image instanceof HTMLVideoElement)}
+          visible={!overlay}
         />
         <Rect
           ref={rectRef}

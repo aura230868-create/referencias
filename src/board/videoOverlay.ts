@@ -1,17 +1,22 @@
 import type { CropRect } from '../db/db'
 
 /**
- * Vídeos são exibidos pelo próprio navegador, num <video> real sob o canvas.
+ * Vídeos e GIFs são exibidos pelo próprio navegador, num elemento real sob o canvas.
  *
- * Copiar o frame do vídeo para o canvas (drawImage) falha em vários Androids: toca o
- * áudio e o quadro fica preto. Então cada vídeo fica numa camada HTML embaixo do Konva,
- * com a mesma transformação do nó, e o canvas abre um "buraco" onde ele está. Imagens
- * acima do vídeo continuam desenhadas por cima; as de baixo são apagadas nesse trecho.
+ * - Vídeo: copiar o frame para o canvas (drawImage) falha em vários Androids: toca o
+ *   áudio e o quadro fica preto.
+ * - GIF: o canvas só desenha o primeiro frame; o <img> do navegador anima sozinho.
+ *
+ * Cada elemento fica numa camada HTML embaixo do Konva, com a mesma transformação do nó,
+ * e o canvas abre um "buraco" onde ele está. Imagens acima continuam desenhadas por cima;
+ * as de baixo são apagadas nesse trecho.
  */
 
 export const VIDEO_HOST_ID = 'video-host'
 
-/** Onde os <video> moram: a camada sob o canvas do quadro (ou uma caixa invisível, se ainda não existir). */
+export type OverlayElement = HTMLVideoElement | HTMLImageElement
+
+/** Onde os elementos moram: a camada sob o canvas do quadro (ou uma caixa invisível, se ainda não existir). */
 export function videoHost(): HTMLElement {
   const host = document.getElementById(VIDEO_HOST_ID)
   if (host) return host
@@ -29,12 +34,12 @@ export function videoHost(): HTMLElement {
 }
 
 /**
- * Posiciona o <video> sobre a área do nó.
- * @param m matriz absoluta do nó (Konva), em pixels do vídeo.
- * @param crop área visível em pixels do vídeo; null mostra o vídeo inteiro com a origem em (0,0).
+ * Posiciona o elemento sobre a área do nó.
+ * @param m matriz absoluta do nó (Konva), em pixels da mídia.
+ * @param crop área visível em pixels da mídia; null mostra tudo com a origem em (0,0).
  */
-export function placeVideo(
-  v: HTMLVideoElement,
+export function placeOverlay(
+  el: OverlayElement,
   m: number[],
   size: { width: number; height: number },
   crop: CropRect | null,
@@ -42,7 +47,7 @@ export function placeVideo(
 ) {
   const { width: W, height: H } = size
   const host = videoHost()
-  if (v.parentElement !== host) host.appendChild(v)
+  if (el.parentElement !== host) host.appendChild(el)
   let transform = `matrix(${m.join(',')})`
   let clip = 'none'
   if (crop) {
@@ -51,21 +56,26 @@ export function placeVideo(
     const bottom = H - crop.y - crop.height
     clip = `inset(${crop.y}px ${right}px ${bottom}px ${crop.x}px)`
   }
-  set(v, 'position', 'absolute')
-  set(v, 'left', '0px')
-  set(v, 'top', '0px')
-  set(v, 'width', `${W}px`)
-  set(v, 'height', `${H}px`)
-  set(v, 'maxWidth', 'none')
-  set(v, 'objectFit', 'fill')
-  set(v, 'transformOrigin', '0 0')
-  set(v, 'transform', transform)
-  set(v, 'clipPath', clip)
-  set(v, 'zIndex', String(opts.z))
-  set(v, 'filter', opts.grayscale ? 'grayscale(1)' : 'none')
+  set(el, 'position', 'absolute')
+  set(el, 'left', '0px')
+  set(el, 'top', '0px')
+  set(el, 'display', 'block')
+  set(el, 'width', `${W}px`)
+  set(el, 'height', `${H}px`)
+  set(el, 'maxWidth', 'none')
+  set(el, 'objectFit', 'fill')
+  set(el, 'transformOrigin', '0 0')
+  set(el, 'transform', transform)
+  set(el, 'clipPath', clip)
+  set(el, 'zIndex', String(opts.z))
+  set(el, 'filter', opts.grayscale ? 'grayscale(1)' : 'none')
 }
 
+type StyleKey =
+  | 'position' | 'left' | 'top' | 'display' | 'width' | 'height' | 'maxWidth' | 'objectFit'
+  | 'transformOrigin' | 'transform' | 'clipPath' | 'zIndex' | 'filter'
+
 /** Só mexe no estilo quando muda (o canvas redesenha muitas vezes por segundo no gesto). */
-function set(v: HTMLVideoElement, key: 'position' | 'left' | 'top' | 'width' | 'height' | 'maxWidth' | 'objectFit' | 'transformOrigin' | 'transform' | 'clipPath' | 'zIndex' | 'filter', value: string) {
-  if (v.style[key] !== value) v.style[key] = value
+function set(el: HTMLElement, key: StyleKey, value: string) {
+  if (el.style[key] !== value) el.style[key] = value
 }

@@ -229,6 +229,8 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
     if (el instanceof HTMLVideoElement) {
       releaseVideo(el)
       videos.current.delete(el)
+    } else {
+      el?.remove() // GIF exibido sob o canvas
     }
     setElements((prev) => {
       const next = new Map(prev)

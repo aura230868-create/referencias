@@ -21,7 +21,8 @@ export async function prepareImage(file: Blob): Promise<PreparedImage | null> {
   }
   const { width, height } = bmp
   const longest = Math.max(width, height)
-  if (longest <= MAX_SIDE) {
+  // GIF fica como veio: redesenhar num canvas perderia a animação.
+  if (longest <= MAX_SIDE || file.type === 'image/gif') {
     bmp.close()
     return { blob: file, mimeType: file.type, width, height }
   }

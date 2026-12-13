@@ -2,10 +2,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPr
 import Konva from 'konva'
 import type { KonvaEventObject } from 'konva/lib/Node'
 import { Image as KonvaImage, Layer, Stage, Transformer } from 'react-konva'
-import type { BoardImage, BoardView, Media } from '../db/db'
+import { usesOverlay, type BoardImage, type BoardView, type Media } from '../db/db'
 import CropEditor, { cropOf, type CropEditorApi } from './CropEditor'
 import { togglePlay } from './VideoControls'
-import { placeVideo, VIDEO_HOST_ID } from './videoOverlay'
+import { placeOverlay, VIDEO_HOST_ID } from './videoOverlay'
 
 // Permite pinça enquanto algo está sendo arrastado, e pan com o botão do meio.
 Konva.hitOnDragEnabled = true
@@ -486,14 +486,16 @@ function RefImage({ item, image, ...rest }: RefImageProps) {
   const ref = useRef<Konva.Image>(null)
   const crop = cropOf(item)
   const video = image instanceof HTMLVideoElement ? image : null
+  // Vídeos e GIFs: o próprio navegador exibe o elemento, sob o canvas.
+  const overlay = usesOverlay(item) ? image : null
 
-  // Na tela, o vídeo real fica sob o canvas: aqui só o posiciona e abre o buraco por onde ele aparece.
+  // Na tela, o elemento real fica sob o canvas: aqui só o posiciona e abre o buraco por onde ele aparece.
   // Em exportações (miniatura), desenha o frame atual como uma imagem comum.
-  const sceneFunc = video
+  const sceneFunc = overlay
     ? (ctx: Konva.Context, shape: Konva.Shape) => {
         const native = ctx._context
         if (ctx.canvas === shape.getLayer()?.getCanvas()) {
-          placeVideo(video, shape.getAbsoluteTransform().getMatrix(), item, crop, {
+          placeOverlay(overlay, shape.getAbsoluteTransform().getMatrix(), item, crop, {
             z: shape.zIndex() + 1,
             grayscale: !!item.grayscale,
           })
@@ -506,7 +508,7 @@ function RefImage({ item, image, ...rest }: RefImageProps) {
           ;(shape as Konva.Image)._sceneFunc(ctx)
           native.filter = 'none'
         }
-        if (video.paused) drawPlayBadge(native, crop.width, crop.height, item.flipX)
+        if (video?.paused) drawPlayBadge(native, crop.width, crop.height, item.flipX)
       }
     : undefined
 
@@ -514,7 +516,7 @@ function RefImage({ item, image, ...rest }: RefImageProps) {
   useEffect(() => {
     const n = ref.current
     if (!n) return
-    if (item.grayscale && !video) {
+    if (item.grayscale && !overlay) {
       n.cache()
       n.filters([Konva.Filters.Grayscale])
     } else {
@@ -522,7 +524,7 @@ function RefImage({ item, image, ...rest }: RefImageProps) {
       n.clearCache()
     }
     n.getLayer()?.batchDraw()
-  }, [item.grayscale, crop.x, crop.y, crop.width, crop.height, image, video])
+  }, [item.grayscale, crop.x, crop.y, crop.width, crop.height, image, overlay])
 
   return (
     <KonvaImage

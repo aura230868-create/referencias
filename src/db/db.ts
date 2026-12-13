@@ -65,6 +65,12 @@ export interface BoardImage {
 
 export const isVideo = (item: Pick<BoardImage, 'mimeType'>) => item.mimeType.startsWith('video/')
 
+/** GIF pode ser animado: o canvas só desenha o primeiro frame, então o navegador exibe o próprio <img>. */
+export const isGif = (item: Pick<BoardImage, 'mimeType'>) => item.mimeType === 'image/gif'
+
+/** Referências exibidas por um elemento HTML sob o canvas (ver board/videoOverlay.ts). */
+export const usesOverlay = (item: Pick<BoardImage, 'mimeType'>) => isVideo(item) || isGif(item)
+
 /** O que o canvas desenha para cada referência. */
 export type Media = HTMLImageElement | HTMLVideoElement
 
