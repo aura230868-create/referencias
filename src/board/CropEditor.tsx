@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type Konva from 'konva'
 import { Group, Image as KonvaImage, Rect, Transformer } from 'react-konva'
-import type { BoardImage, CropRect } from '../db/db'
+import type { BoardImage, CropRect, Media } from '../db/db'
 
 /** Menor lado permitido para o corte, em pixels da imagem. */
 const MIN_SIDE = 8
@@ -18,7 +18,7 @@ export const cropOf = (item: BoardImage): CropRect => item.crop ?? fullCrop(item
 
 interface Props {
   item: BoardImage
-  image: HTMLImageElement
+  image: Media
   apiRef: React.RefObject<CropEditorApi | null>
 }
 

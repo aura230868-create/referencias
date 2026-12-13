@@ -21,13 +21,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { db, type Board, type BoardImage } from '../db/db'
+import { db, isVideo, type Board, type BoardImage, type Media } from '../db/db'
 import { addImages, deleteImage, listBoardImages } from '../db/repo'
 import { goToHub } from '../lib/useHashRoute'
 import BoardCanvas, { type CanvasApi } from './BoardCanvas'
 import type { CropEditorApi } from './CropEditor'
-import { ClipboardError, imagesFromPasteEvent, layoutNew, prepareImage, readClipboardImages } from './imageImport'
+import { ClipboardError, imagesFromPasteEvent, layoutNew, prepareMedia, readClipboardImages } from './imageImport'
 import { SaveQueue } from './saveQueue'
+import VideoControls, { stepFrame, togglePlay } from './VideoControls'
 
 type Loaded = { board: Board; items: BoardImage[] } | 'missing' | null
 
@@ -62,7 +63,7 @@ export default function BoardScreen({ boardId }: { boardId: string }) {
 
 function Workspace({ board, initialItems }: { board: Board; initialItems: BoardImage[] }) {
   const [items, setItems] = useState(initialItems)
-  const [elements, setElements] = useState(() => new Map<string, HTMLImageElement>())
+  const [elements, setElements] = useState(() => new Map<string, Media>())
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [handMode, setHandMode] = useState(false)
   const [croppingId, setCroppingId] = useState<string | null>(null)
@@ -75,7 +76,9 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
   const cropApiRef = useRef<CropEditorApi | null>(null)
   const apiRef = useRef<CanvasApi | null>(null)
   const urls = useRef(new Map<string, string>())
-  const pending = useRef(new Set<HTMLImageElement>())
+  const pending = useRef(new Set<Media>())
+  /** Todos os <video> criados, para pausar e liberar o decodificador ao sair. */
+  const videos = useRef(new Set<HTMLVideoElement>())
   const fileInput = useRef<HTMLInputElement>(null)
   /** Ponto do quadro onde as imagens da galeria devem entrar (vindo do toque longo). */
   const fileAnchor = useRef<{ x: number; y: number } | undefined>(undefined)
@@ -86,26 +89,36 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
   const [queue] = useState(() => new SaveQueue(board.id, () => apiRef.current?.captureThumbnail() ?? Promise.resolve(null)))
 
   const selected = items.find((i) => i.id === selectedId)
+  const selectedEl = selected ? elements.get(selected.id) : undefined
+  const selectedVideo = selectedEl instanceof HTMLVideoElement ? selectedEl : undefined
 
   const showToast = useCallback((msg: string) => {
     setToast(msg)
     window.setTimeout(() => setToast((t) => (t === msg ? null : t)), 2600)
   }, [])
 
-  // Carrega cada Blob num <img> para o Konva desenhar.
+  // Carrega cada Blob num <img> ou <video> para o Konva desenhar.
   useEffect(() => {
     for (const item of items) {
       if (urls.current.has(item.id)) continue
       const url = URL.createObjectURL(item.blob)
       urls.current.set(item.id, url)
-      const img = new Image()
-      pending.current.add(img)
-      img.onload = () => {
-        pending.current.delete(img)
-        setElements((prev) => new Map(prev).set(item.id, img))
+      const el: Media = isVideo(item) ? createVideo() : new Image()
+      pending.current.add(el)
+      const ready = () => {
+        if (!pending.current.delete(el)) return
+        setElements((prev) => new Map(prev).set(item.id, el))
       }
-      img.onerror = () => pending.current.delete(img)
-      img.src = url
+      el.onerror = () => pending.current.delete(el)
+      if (el instanceof HTMLVideoElement) {
+        videos.current.add(el)
+        el.onloadeddata = ready
+        // Força o primeiro frame a ser decodificado (alguns Androids só mostram preto).
+        el.onloadedmetadata = () => (el.currentTime = 0.001)
+      } else {
+        el.onload = ready
+      }
+      el.src = url
     }
   }, [items])
 
@@ -133,11 +146,14 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
       window.removeEventListener('pagehide', save)
       void queue.flush()
       // Cancela carregamentos em andamento antes de liberar as URLs.
-      loading.forEach((img) => {
-        img.onload = img.onerror = null
-        img.removeAttribute('src')
+      loading.forEach((el) => {
+        el.onerror = null
+        if (el instanceof HTMLImageElement) el.onload = null
+        el.removeAttribute('src')
       })
       loading.clear()
+      videos.current.forEach(releaseVideo)
+      videos.current.clear()
       map.forEach((u) => URL.revokeObjectURL(u))
       map.clear()
     }
@@ -147,15 +163,19 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
     async (blobs: Blob[], anchor?: { x: number; y: number }) => {
       const api = apiRef.current
       if (!blobs.length || !api) return
-      setBusy(blobs.length === 1 ? 'Importando imagem…' : `Importando ${blobs.length} imagens…`)
+      setBusy(blobs.length === 1 ? 'Importando…' : `Importando ${blobs.length} arquivos…`)
       try {
         const prepared = []
         for (const b of blobs) {
-          const p = await prepareImage(b)
+          const p = await prepareMedia(b)
           if (p) prepared.push(p)
         }
         if (!prepared.length) {
-          showToast('Nenhuma imagem válida encontrada.')
+          showToast(
+            blobs.some((b) => b.type.startsWith('video/'))
+              ? 'Este aparelho não consegue abrir esse vídeo.'
+              : 'Nenhuma imagem ou vídeo válido encontrado.',
+          )
           return
         }
         const placed = layoutNew(prepared, api.getView(), api.getViewportSize(), anchor)
@@ -163,8 +183,12 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
         setItems((prev) => [...prev, ...created])
         queue.contentChanged()
         if (prepared.length < blobs.length) showToast(`${blobs.length - prepared.length} arquivo(s) ignorado(s).`)
-      } catch {
-        showToast('Não foi possível importar. Tente de novo.')
+      } catch (err) {
+        showToast(
+          err instanceof DOMException && err.name === 'QuotaExceededError'
+            ? 'Sem espaço no aparelho para guardar esse arquivo.'
+            : 'Não foi possível importar. Tente de novo.',
+        )
       } finally {
         setBusy(null)
       }
@@ -200,6 +224,11 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
     if (!item) return
     setSelectedId(null)
     setItems((prev) => prev.filter((i) => i.id !== item.id))
+    const el = elements.get(item.id)
+    if (el instanceof HTMLVideoElement) {
+      releaseVideo(el)
+      videos.current.delete(el)
+    }
     setElements((prev) => {
       const next = new Map(prev)
       next.delete(item.id)
@@ -212,7 +241,7 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
     }
     await deleteImage(item)
     queue.contentChanged()
-  }, [items, selectedId, queue])
+  }, [items, elements, selectedId, queue])
 
   // ---------- Ações da imagem selecionada ----------
 
@@ -234,6 +263,7 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
 
   const startCrop = () => {
     if (!selected || selected.locked) return
+    selectedVideo?.pause()
     setHandMode(false)
     setPickerMode(false)
     setCroppingId(selected.id)
@@ -300,6 +330,14 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
         else if (e.key === 'Escape') setCroppingId(null)
         return
       }
+      // Espaço num botão focado já "clica" nele; não tocar/pausar duas vezes.
+      const onButton = (e.target as HTMLElement)?.tagName === 'BUTTON'
+      if (selectedVideo && ((e.key === ' ' && !onButton) || e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault()
+        if (e.key === ' ') togglePlay(selectedVideo)
+        else stepFrame(selectedVideo, e.key === 'ArrowLeft' ? -1 : 1)
+        return
+      }
       if (e.key === 'Escape') {
         if (focusMode) setFocusMode(false)
         else if (pickerMode) setPickerMode(false)
@@ -312,7 +350,7 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
       window.removeEventListener('paste', onPaste)
       window.removeEventListener('keydown', onKey)
     }
-  }, [importBlobs, removeSelected, croppingId, applyCrop, focusMode, pickerMode, pressMenu])
+  }, [importBlobs, removeSelected, croppingId, applyCrop, focusMode, pickerMode, pressMenu, selectedVideo])
 
   const openGallery = (anchor?: { x: number; y: number }) => {
     fileAnchor.current = anchor
@@ -385,7 +423,7 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
               className="flex h-11 items-center gap-3 rounded-xl px-3 text-left text-sm text-neutral-100 active:bg-panel-2"
             >
               <ImagePlus className="size-5 text-neutral-400" aria-hidden />
-              Adicionar imagens aqui
+              Adicionar da galeria aqui
             </button>
           </div>
         </div>
@@ -394,8 +432,8 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
       {items.length === 0 && !busy && showUi && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-8 text-center text-sm text-neutral-500">
           <p className="max-w-xs leading-relaxed">
-            Toque em <ImagePlus className="mx-1 inline size-4 align-text-bottom" aria-label="Adicionar imagens" /> para trazer imagens da
-            galeria, ou segure num espaço vazio para colar uma imagem copiada.
+            Toque em <ImagePlus className="mx-1 inline size-4 align-text-bottom" aria-label="Adicionar" /> para trazer imagens e vídeos
+            da galeria, ou segure num espaço vazio para colar uma imagem copiada.
           </p>
         </div>
       )}
@@ -488,6 +526,7 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
               </Bar>
             ) : (
               <>
+                {selectedVideo && !pickerMode && <VideoControls video={selectedVideo} />}
                 {selected && !pickerMode && (
                   <Bar>
                     <ToolButton label="Espelhar horizontalmente" active={selected.flipX} onClick={flip}>
@@ -519,7 +558,7 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
                   </Bar>
                 )}
                 <Bar>
-                  <ToolButton label="Adicionar imagens da galeria" onClick={() => openGallery()}>
+                  <ToolButton label="Adicionar imagens ou vídeos da galeria" onClick={() => openGallery()}>
                     <ImagePlus className="size-5" />
                   </ToolButton>
                   <ToolButton label="Colar imagem" onClick={() => void pasteFromButton()}>
@@ -554,7 +593,7 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
       <input
         ref={fileInput}
         type="file"
-        accept="image/*"
+        accept="image/*,video/*"
         multiple
         hidden
         onChange={(e) => {
@@ -567,6 +606,24 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
       />
     </main>
   )
+}
+
+/** Vídeo pronto para o canvas: mudo (pode tocar sem gesto), em loop, sem tela cheia no celular. */
+function createVideo(): HTMLVideoElement {
+  const v = document.createElement('video')
+  v.muted = true
+  v.loop = true
+  v.playsInline = true
+  v.preload = 'auto'
+  return v
+}
+
+/** Para o vídeo e devolve o decodificador ao sistema. */
+function releaseVideo(v: HTMLVideoElement) {
+  v.onloadeddata = v.onloadedmetadata = v.onerror = null
+  v.pause()
+  v.removeAttribute('src')
+  v.load()
 }
 
 /** Abre o menu junto ao dedo, sem sair da tela (abre para cima perto da base). */

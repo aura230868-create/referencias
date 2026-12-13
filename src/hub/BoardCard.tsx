@@ -39,7 +39,7 @@ export default function BoardCard({ board, categoryName, onOpen, onEdit, onExpor
         <div className="p-3 pr-12">
           <h2 className="truncate text-sm font-medium text-neutral-100">{board.name}</h2>
           <p className="mt-0.5 truncate text-xs text-neutral-500">
-            {categoryName} · {board.imageCount} {board.imageCount === 1 ? 'imagem' : 'imagens'}
+            {categoryName} · {board.imageCount} {board.imageCount === 1 ? 'item' : 'itens'}
           </p>
         </div>
       </button>

@@ -171,8 +171,8 @@ export default function Hub() {
             dialog.board.imageCount === 0
               ? 'será apagado'
               : dialog.board.imageCount === 1
-                ? 'e sua imagem serão apagados'
-                : `e suas ${dialog.board.imageCount} imagens serão apagados`
+                ? 'e sua referência serão apagados'
+                : `e suas ${dialog.board.imageCount} referências serão apagados`
           } deste aparelho. Isso não pode ser desfeito.`}
           confirmLabel="Excluir"
           danger

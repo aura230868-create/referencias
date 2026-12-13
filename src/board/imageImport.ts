@@ -41,6 +41,55 @@ export async function prepareImage(file: Blob): Promise<PreparedImage | null> {
   return { blob, mimeType: type, width: w, height: h }
 }
 
+const VIDEO_EXT: Record<string, string> = {
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  mkv: 'video/x-matroska',
+  '3gp': 'video/3gpp',
+}
+
+/** Tipo do vídeo; alguns arquivos chegam sem tipo, então olha a extensão. */
+function videoType(file: Blob): string | null {
+  if (file.type.startsWith('video/')) return file.type
+  if (file.type || !(file instanceof File)) return null
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? ''
+  return VIDEO_EXT[ext] ?? null
+}
+
+/**
+ * Vídeos são guardados como vieram (sem recomprimir). Só confere se o aparelho
+ * consegue abrir o arquivo e lê as dimensões.
+ */
+export async function prepareVideo(file: Blob): Promise<PreparedImage | null> {
+  const type = videoType(file)
+  if (!type) return null
+  const url = URL.createObjectURL(file)
+  const video = document.createElement('video')
+  video.muted = true
+  video.preload = 'metadata'
+  try {
+    const ok = await new Promise<boolean>((res) => {
+      const timer = setTimeout(() => res(false), 20_000)
+      video.onloadedmetadata = () => (clearTimeout(timer), res(true))
+      video.onerror = () => (clearTimeout(timer), res(false))
+      video.src = url
+    })
+    // Sem imagem (ex.: só áudio) não serve como referência.
+    if (!ok || !video.videoWidth || !video.videoHeight) return null
+    const blob = file.type === type ? file : new Blob([file], { type })
+    return { blob, mimeType: type, width: video.videoWidth, height: video.videoHeight }
+  } finally {
+    video.removeAttribute('src')
+    video.load()
+    URL.revokeObjectURL(url)
+  }
+}
+
+/** Imagem ou vídeo; null se o arquivo não for nenhum dos dois (ou não abrir). */
+export const prepareMedia = (file: Blob) => (videoType(file) ? prepareVideo(file) : prepareImage(file))
+
 type NewImage = Omit<BoardImage, 'id' | 'boardId' | 'z' | 'createdAt'>
 
 /**
@@ -110,11 +159,11 @@ export function layoutNew(
   return out
 }
 
-/** Imagens de um evento de colar (Ctrl+V). */
+/** Imagens e vídeos de um evento de colar (Ctrl+V). */
 export function imagesFromPasteEvent(e: ClipboardEvent): Blob[] {
   const out: Blob[] = []
   for (const item of e.clipboardData?.items ?? []) {
-    if (item.kind === 'file' && item.type.startsWith('image/')) {
+    if (item.kind === 'file' && (item.type.startsWith('image/') || item.type.startsWith('video/'))) {
       const f = item.getAsFile()
       if (f) out.push(f)
     }

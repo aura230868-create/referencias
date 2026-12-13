@@ -4,7 +4,7 @@ import { addImages, createBoard, createCategory, listBoardImages } from '../db/r
 /**
  * Formato do backup (.zip):
  *   board.json        metadados do quadro e de cada imagem
- *   images/<n>.<ext>  arquivos originais das imagens
+ *   images/<n>.<ext>  arquivos originais das imagens e vídeos
  */
 const FORMAT = 'referencias-board'
 const VERSION = 1
@@ -42,7 +42,15 @@ const EXT: Record<string, string> = {
   'image/gif': 'gif',
   'image/avif': 'avif',
   'image/bmp': 'bmp',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'video/quicktime': 'mov',
+  'video/x-matroska': 'mkv',
+  'video/3gpp': '3gp',
 }
+
+const isMediaType = (t: unknown): t is string =>
+  typeof t === 'string' && (t.startsWith('image/') || t.startsWith('video/'))
 
 // O JSZip só é carregado quando alguém exporta ou importa.
 const loadZip = () => import('jszip').then((m) => m.default)
@@ -68,8 +76,8 @@ export async function exportBoard(boardId: string): Promise<{ blob: Blob; fileNa
     exportedAt: new Date().toISOString(),
     board: { name: board.name, category: category?.name ?? 'Sem categoria', view: board.view },
     images: images.map((img, i) => {
-      const file = `images/${String(i + 1).padStart(4, '0')}.${EXT[img.mimeType] ?? 'img'}`
-      // Imagens já são comprimidas: guardar sem recomprimir é mais rápido.
+      const file = `images/${String(i + 1).padStart(4, '0')}.${EXT[img.mimeType] ?? 'bin'}`
+      // Imagens e vídeos já são comprimidos: guardar sem recomprimir é mais rápido.
       zip.file(file, img.blob, { compression: 'STORE' })
       return {
         file,
@@ -132,7 +140,7 @@ export async function importBoard(file: Blob): Promise<Board> {
     const entry = typeof m.file === 'string' ? zip.file(m.file) : null
     if (!entry || !isNum(m.width) || !isNum(m.height) || !isNum(m.x) || !isNum(m.y) || !isNum(m.scale)) continue
     const raw = await entry.async('blob')
-    const mimeType = typeof m.mimeType === 'string' && m.mimeType.startsWith('image/') ? m.mimeType : 'image/png'
+    const mimeType = isMediaType(m.mimeType) ? m.mimeType : 'image/png'
     images.push({
       blob: new Blob([raw], { type: mimeType }),
       mimeType,
@@ -149,7 +157,7 @@ export async function importBoard(file: Blob): Promise<Board> {
     })
     order.push(isNum(m.z) ? m.z : order.length)
   }
-  if (meta.images.length && !images.length) throw new BackupError('Nenhuma imagem do backup pôde ser lida.')
+  if (meta.images.length && !images.length) throw new BackupError('Nenhuma imagem ou vídeo do backup pôde ser lido.')
 
   // addImages numera z na ordem recebida: ordena pelo z original.
   const sorted = images.map((img, i) => ({ img, z: order[i] })).sort((a, b) => a.z - b.z)

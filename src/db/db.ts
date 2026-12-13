@@ -35,14 +35,17 @@ export interface CropRect {
   height: number
 }
 
-/** Uma imagem posicionada dentro de um quadro. */
+/**
+ * Uma referência posicionada dentro de um quadro: imagem ou vídeo.
+ * O tipo vem do mimeType (video/* = vídeo), por isso não há migração do banco.
+ */
 export interface BoardImage {
   id: string
   boardId: string
-  /** Arquivo original da imagem (nunca é alterado). */
+  /** Arquivo original (nunca é alterado). */
   blob: Blob
   mimeType: string
-  /** Dimensões naturais da imagem, em pixels. */
+  /** Dimensões naturais da imagem ou do vídeo, em pixels. */
   width: number
   height: number
   /** Corte não destrutivo. Ausente = imagem inteira. */
@@ -59,6 +62,11 @@ export interface BoardImage {
   grayscale: boolean
   createdAt: number
 }
+
+export const isVideo = (item: Pick<BoardImage, 'mimeType'>) => item.mimeType.startsWith('video/')
+
+/** O que o canvas desenha para cada referência. */
+export type Media = HTMLImageElement | HTMLVideoElement
 
 export class ReferenciasDB extends Dexie {
   categories!: EntityTable<Category, 'id'>

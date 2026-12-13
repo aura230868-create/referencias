@@ -2,8 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPr
 import Konva from 'konva'
 import type { KonvaEventObject } from 'konva/lib/Node'
 import { Image as KonvaImage, Layer, Stage, Transformer } from 'react-konva'
-import type { BoardImage, BoardView } from '../db/db'
+import type { BoardImage, BoardView, Media } from '../db/db'
 import CropEditor, { cropOf, type CropEditorApi } from './CropEditor'
+import { togglePlay } from './VideoControls'
 
 // Permite pinça enquanto algo está sendo arrastado, e pan com o botão do meio.
 Konva.hitOnDragEnabled = true
@@ -28,7 +29,7 @@ export interface CanvasApi {
 
 interface Props {
   items: BoardImage[]
-  elements: Map<string, HTMLImageElement>
+  elements: Map<string, Media>
   initialView: BoardView
   selectedId: string | null
   handMode: boolean
@@ -182,6 +183,35 @@ export default function BoardCanvas(props: Props) {
     tr.nodes(node ? [node] : [])
     tr.getLayer()?.batchDraw()
   }, [selectedId, items, elements, croppingId])
+
+  // Vídeos: redesenha a camada a cada frame só enquanto algum estiver tocando.
+  useEffect(() => {
+    const layer = contentRef.current
+    const vids = [...elements.values()].filter((e): e is HTMLVideoElement => e instanceof HTMLVideoElement)
+    if (!layer || !vids.length) return
+    const anim = new Konva.Animation(() => {}, layer)
+    const redraw = () => layer.batchDraw()
+    const sync = () => {
+      if (vids.some((v) => !v.paused)) anim.start()
+      else {
+        anim.stop()
+        redraw()
+      }
+    }
+    const on = (v: HTMLVideoElement, add: boolean) => {
+      const m = add ? 'addEventListener' : 'removeEventListener'
+      v[m]('play', sync)
+      v[m]('pause', sync)
+      v[m]('seeked', redraw)
+      v[m]('loadeddata', redraw)
+    }
+    vids.forEach((v) => on(v, true))
+    sync()
+    return () => {
+      anim.stop()
+      vids.forEach((v) => on(v, false))
+    }
+  }, [elements])
 
   // ---------- Gestos ----------
 
@@ -377,6 +407,9 @@ export default function BoardCanvas(props: Props) {
                 draggable={!handMode && !item.locked && !croppingId && !pickerMode}
                 listening={!handMode && !croppingId}
                 onPointerDown={() => !cb.current.pickerMode && cb.current.onSelect(item.id)}
+                // Toque duplo num vídeo: toca/pausa (funciona também no modo foco).
+                onDblTap={() => el instanceof HTMLVideoElement && !cb.current.pickerMode && togglePlay(el)}
+                onDblClick={() => el instanceof HTMLVideoElement && !cb.current.pickerMode && togglePlay(el)}
                 onDragStart={(e: KonvaEventObject<DragEvent>) => {
                   // Botão do meio sobre uma imagem: move o canvas, não a imagem.
                   if ((e.evt as MouseEvent | undefined)?.button === 1) {
@@ -434,19 +467,51 @@ export default function BoardCanvas(props: Props) {
 
 type RefImageProps = Omit<ComponentProps<typeof KonvaImage>, 'image'> & {
   item: BoardImage
-  image: HTMLImageElement
+  image: Media
+}
+
+/** Ícone de play no centro do vídeo parado (em coordenadas do vídeo). */
+function drawPlayBadge(ctx: CanvasRenderingContext2D, w: number, h: number, flipX: boolean) {
+  const r = Math.min(w, h) * 0.11
+  const cx = w / 2
+  const cy = h / 2
+  // O nó espelhado inverte o desenho; desvira o triângulo para continuar apontando à direita.
+  const dir = flipX ? -1 : 1
+  ctx.beginPath()
+  ctx.arc(cx, cy, r, 0, Math.PI * 2)
+  ctx.fillStyle = 'rgba(20, 20, 20, 0.55)'
+  ctx.fill()
+  ctx.beginPath()
+  ctx.moveTo(cx - dir * r * 0.32, cy - r * 0.45)
+  ctx.lineTo(cx + dir * r * 0.5, cy)
+  ctx.lineTo(cx - dir * r * 0.32, cy + r * 0.45)
+  ctx.closePath()
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.92)'
+  ctx.fill()
 }
 
 /** Uma referência no canvas: aplica corte, espelhamento e o P&B individual. */
 function RefImage({ item, image, ...rest }: RefImageProps) {
   const ref = useRef<Konva.Image>(null)
   const crop = cropOf(item)
+  const video = image instanceof HTMLVideoElement ? image : null
+
+  // Vídeo muda a cada frame, então não dá para cachear: o P&B é aplicado direto no desenho.
+  const sceneFunc = video
+    ? (ctx: Konva.Context, shape: Konva.Shape) => {
+        const native = ctx._context
+        if (item.grayscale) native.filter = 'grayscale(1)'
+        ;(shape as Konva.Image)._sceneFunc(ctx)
+        native.filter = 'none'
+        if (video.paused) drawPlayBadge(native, crop.width, crop.height, item.flipX)
+      }
+    : undefined
 
   // Filtros do Konva exigem cache; só cacheia quando o P&B da imagem está ligado.
   useEffect(() => {
     const n = ref.current
     if (!n) return
-    if (item.grayscale) {
+    if (item.grayscale && !video) {
       n.cache()
       n.filters([Konva.Filters.Grayscale])
     } else {
@@ -454,11 +519,12 @@ function RefImage({ item, image, ...rest }: RefImageProps) {
       n.clearCache()
     }
     n.getLayer()?.batchDraw()
-  }, [item.grayscale, crop.x, crop.y, crop.width, crop.height, image])
+  }, [item.grayscale, crop.x, crop.y, crop.width, crop.height, image, video])
 
   return (
     <KonvaImage
       ref={ref}
+      sceneFunc={sceneFunc}
       id={item.id}
       name="ref-image"
       image={image}
