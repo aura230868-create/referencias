@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react'
 import type Konva from 'konva'
-import { Group, Image as KonvaImage, Rect, Transformer } from 'react-konva'
+import { Group, Image as KonvaImage, Rect, Shape, Transformer } from 'react-konva'
 import type { BoardImage, CropRect, Media } from '../db/db'
+import { placeVideo } from './videoOverlay'
 
 /** Menor lado permitido para o corte, em pixels da imagem. */
 const MIN_SIDE = 8
@@ -98,7 +99,27 @@ export default function CropEditor({ item, image, apiRef }: Props) {
         scaleY={item.scale}
         rotation={item.rotation}
       >
-        <KonvaImage image={image} width={W} height={H} opacity={0.3} listening={false} />
+        {image instanceof HTMLVideoElement ? (
+          // Vídeo: o <video> real aparece inteiro sob o canvas; aqui só escurece o que fica de fora.
+          <Shape
+            listening={false}
+            sceneFunc={(ctx, shape) => {
+              placeVideo(image, shape.getAbsoluteTransform().getMatrix(), item, null, {
+                z: 100000,
+                grayscale: !!item.grayscale,
+              })
+              const r = rectRef.current
+              const c = ctx._context
+              c.beginPath()
+              c.rect(0, 0, W, H)
+              if (r) c.rect(r.x(), r.y(), r.width() * r.scaleX(), r.height() * r.scaleY())
+              c.fillStyle = 'rgba(20, 20, 20, 0.7)'
+              c.fill('evenodd')
+            }}
+          />
+        ) : (
+          <KonvaImage image={image} width={W} height={H} opacity={0.3} listening={false} />
+        )}
         <KonvaImage
           ref={previewRef}
           image={image}
@@ -108,6 +129,7 @@ export default function CropEditor({ item, image, apiRef }: Props) {
           height={start.height}
           crop={start}
           listening={false}
+          visible={!(image instanceof HTMLVideoElement)}
         />
         <Rect
           ref={rectRef}

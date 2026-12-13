@@ -5,6 +5,7 @@ import { Image as KonvaImage, Layer, Stage, Transformer } from 'react-konva'
 import type { BoardImage, BoardView, Media } from '../db/db'
 import CropEditor, { cropOf, type CropEditorApi } from './CropEditor'
 import { togglePlay } from './VideoControls'
+import { placeVideo, VIDEO_HOST_ID } from './videoOverlay'
 
 // Permite pinça enquanto algo está sendo arrastado, e pan com o botão do meio.
 Konva.hitOnDragEnabled = true
@@ -184,33 +185,21 @@ export default function BoardCanvas(props: Props) {
     tr.getLayer()?.batchDraw()
   }, [selectedId, items, elements, croppingId])
 
-  // Vídeos: redesenha a camada a cada frame só enquanto algum estiver tocando.
+  // Vídeos tocam sozinhos na camada HTML; o canvas só redesenha para mostrar/esconder o ícone de play.
   useEffect(() => {
     const layer = contentRef.current
     const vids = [...elements.values()].filter((e): e is HTMLVideoElement => e instanceof HTMLVideoElement)
     if (!layer || !vids.length) return
-    const anim = new Konva.Animation(() => {}, layer)
     const redraw = () => layer.batchDraw()
-    const sync = () => {
-      if (vids.some((v) => !v.paused)) anim.start()
-      else {
-        anim.stop()
-        redraw()
-      }
-    }
     const on = (v: HTMLVideoElement, add: boolean) => {
       const m = add ? 'addEventListener' : 'removeEventListener'
-      v[m]('play', sync)
-      v[m]('pause', sync)
-      v[m]('seeked', redraw)
+      v[m]('play', redraw)
+      v[m]('pause', redraw)
       v[m]('loadeddata', redraw)
     }
     vids.forEach((v) => on(v, true))
-    sync()
-    return () => {
-      anim.stop()
-      vids.forEach((v) => on(v, false))
-    }
+    redraw()
+    return () => vids.forEach((v) => on(v, false))
   }, [elements])
 
   // ---------- Gestos ----------
@@ -359,6 +348,8 @@ export default function BoardCanvas(props: Props) {
       }}
       onContextMenu={(e) => e.preventDefault()}
     >
+      {/* Os <video> ficam aqui, sob o canvas (ver videoOverlay.ts). */}
+      <div id={VIDEO_HOST_ID} aria-hidden="true" className="pointer-events-none absolute inset-0 isolate z-0 overflow-hidden" />
       <Stage
         ref={stageRef}
         width={size.width}
@@ -496,13 +487,25 @@ function RefImage({ item, image, ...rest }: RefImageProps) {
   const crop = cropOf(item)
   const video = image instanceof HTMLVideoElement ? image : null
 
-  // Vídeo muda a cada frame, então não dá para cachear: o P&B é aplicado direto no desenho.
+  // Na tela, o vídeo real fica sob o canvas: aqui só o posiciona e abre o buraco por onde ele aparece.
+  // Em exportações (miniatura), desenha o frame atual como uma imagem comum.
   const sceneFunc = video
     ? (ctx: Konva.Context, shape: Konva.Shape) => {
         const native = ctx._context
-        if (item.grayscale) native.filter = 'grayscale(1)'
-        ;(shape as Konva.Image)._sceneFunc(ctx)
-        native.filter = 'none'
+        if (ctx.canvas === shape.getLayer()?.getCanvas()) {
+          placeVideo(video, shape.getAbsoluteTransform().getMatrix(), item, crop, {
+            z: shape.zIndex() + 1,
+            grayscale: !!item.grayscale,
+          })
+          native.save()
+          native.globalCompositeOperation = 'destination-out'
+          native.fillRect(0, 0, crop.width, crop.height)
+          native.restore()
+        } else {
+          if (item.grayscale) native.filter = 'grayscale(1)'
+          ;(shape as Konva.Image)._sceneFunc(ctx)
+          native.filter = 'none'
+        }
         if (video.paused) drawPlayBadge(native, crop.width, crop.height, item.flipX)
       }
     : undefined

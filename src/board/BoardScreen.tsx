@@ -29,6 +29,7 @@ import type { CropEditorApi } from './CropEditor'
 import { ClipboardError, imagesFromPasteEvent, layoutNew, prepareMedia, readClipboardImages } from './imageImport'
 import { SaveQueue } from './saveQueue'
 import VideoControls, { stepFrame, togglePlay } from './VideoControls'
+import { videoHost } from './videoOverlay'
 
 type Loaded = { board: Board; items: BoardImage[] } | 'missing' | null
 
@@ -608,25 +609,7 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
   )
 }
 
-/**
- * Caixa invisível onde os <video> ficam presos ao documento. No Android, um vídeo fora
- * da página toca só o áudio: o navegador não entrega a imagem para o canvas desenhar.
- * Não pode ser display:none nem visibility:hidden, senão volta a ser tratado como oculto.
- */
-function videoHost(): HTMLElement {
-  let host = document.getElementById('video-host')
-  if (!host) {
-    host = document.createElement('div')
-    host.id = 'video-host'
-    host.setAttribute('aria-hidden', 'true')
-    host.style.cssText =
-      'position:fixed;left:0;top:0;width:2px;height:2px;overflow:hidden;opacity:0.01;pointer-events:none'
-    document.body.appendChild(host)
-  }
-  return host
-}
-
-/** Vídeo pronto para o canvas: mudo (pode tocar sem gesto), em loop, sem tela cheia no celular. */
+/** Vídeo pronto para o quadro (exibido sob o canvas, ver videoOverlay.ts): mudo (pode tocar sem gesto), em loop, sem tela cheia no celular. */
 function createVideo(): HTMLVideoElement {
   const v = document.createElement('video')
   v.muted = true
@@ -635,7 +618,8 @@ function createVideo(): HTMLVideoElement {
   v.setAttribute('playsinline', '')
   v.disablePictureInPicture = true
   v.preload = 'auto'
-  v.style.cssText = 'width:2px;height:2px;display:block'
+  // Pequeno até o canvas posicioná-lo sobre o nó.
+  v.style.cssText = 'position:absolute;left:0;top:0;width:2px;height:2px;display:block'
   videoHost().appendChild(v)
   return v
 }
