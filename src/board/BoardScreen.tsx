@@ -608,22 +608,45 @@ function Workspace({ board, initialItems }: { board: Board; initialItems: BoardI
   )
 }
 
+/**
+ * Caixa invisível onde os <video> ficam presos ao documento. No Android, um vídeo fora
+ * da página toca só o áudio: o navegador não entrega a imagem para o canvas desenhar.
+ * Não pode ser display:none nem visibility:hidden, senão volta a ser tratado como oculto.
+ */
+function videoHost(): HTMLElement {
+  let host = document.getElementById('video-host')
+  if (!host) {
+    host = document.createElement('div')
+    host.id = 'video-host'
+    host.setAttribute('aria-hidden', 'true')
+    host.style.cssText =
+      'position:fixed;left:0;top:0;width:2px;height:2px;overflow:hidden;opacity:0.01;pointer-events:none'
+    document.body.appendChild(host)
+  }
+  return host
+}
+
 /** Vídeo pronto para o canvas: mudo (pode tocar sem gesto), em loop, sem tela cheia no celular. */
 function createVideo(): HTMLVideoElement {
   const v = document.createElement('video')
   v.muted = true
   v.loop = true
   v.playsInline = true
+  v.setAttribute('playsinline', '')
+  v.disablePictureInPicture = true
   v.preload = 'auto'
+  v.style.cssText = 'width:2px;height:2px;display:block'
+  videoHost().appendChild(v)
   return v
 }
 
-/** Para o vídeo e devolve o decodificador ao sistema. */
+/** Para o vídeo, tira da página e devolve o decodificador ao sistema. */
 function releaseVideo(v: HTMLVideoElement) {
   v.onloadeddata = v.onloadedmetadata = v.onerror = null
   v.pause()
   v.removeAttribute('src')
   v.load()
+  v.remove()
 }
 
 /** Abre o menu junto ao dedo, sem sair da tela (abre para cima perto da base). */
